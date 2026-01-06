@@ -1,0 +1,28 @@
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Extension build files
+*.crx
+*.pem
+*.zip
+
+# Logs
+*.log
+logs/
+
+# Node modules (if using build tools)
+node_modules/
+package-lock.json
+
+# Temporary files
+tmp/
+temp/
+

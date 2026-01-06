@@ -1,0 +1,276 @@
+/**
+ * Background service worker for coordinating downloads
+ * Uses components scraped from page instead of deprecated API
+ */
+
+// Load all dependencies via importScripts (non-module service worker)
+importScripts('../lib/jszip.min.js');
+importScripts('../utils/config.js');
+importScripts('../utils/logger.js');
+importScripts('../utils/auth.js');
+importScripts('../utils/api.js');
+importScripts('../utils/zip.js');
+
+// Track active downloads
+const activeDownloads = new Map();
+
+/**
+ * Generate timestamped filename
+ */
+function generateFilename(changesetName) {
+  const now = new Date();
+  const timestamp = now.toISOString()
+    .replace(/[:.]/g, '-')
+    .slice(0, -5)
+    .replace('T', '_');
+  
+  const sanitizedName = (changesetName || 'Changeset')
+    .replace(/[^a-zA-Z0-9_-]/g, '_')
+    .substring(0, 50);
+  
+  return `${sanitizedName}_${timestamp}.zip`;
+}
+
+/**
+ * Send message to content script
+ */
+async function sendMessageToTab(tabId, message) {
+  try {
+    await chrome.tabs.sendMessage(tabId, message);
+  } catch (error) {
+    // Tab may have closed
+  }
+}
+
+/**
+ * Extract clean error message from API response
+ */
+function extractErrorMessage(error) {
+  if (!error) return 'Unknown error occurred';
+  
+  // If it's a string, try to parse JSON
+  if (typeof error === 'string') {
+    try {
+      const parsed = JSON.parse(error);
+      if (Array.isArray(parsed) && parsed[0]?.message) {
+        return parsed[0].message;
+      }
+      if (parsed.message) {
+        return parsed.message;
+      }
+    } catch {
+      // Not JSON, return as-is but clean it up
+      return error.replace(/^\[?\{?"?errorCode"?.*?"message"?:?"?|"?\}?\]?$/gi, '').trim() || error;
+    }
+  }
+  
+  // If it's an object
+  if (typeof error === 'object') {
+    if (error.message) return error.message;
+    if (Array.isArray(error) && error[0]?.message) return error[0].message;
+  }
+  
+  return String(error);
+}
+
+/**
+ * Handle download changeset request
+ */
+async function handleDownloadChangeset(message, sender) {
+  const { changesetId, changesetName, changesetType, components, url } = message;
+  const tabId = sender.tab?.id;
+
+  logger.info('Download request received', { changesetId, changesetName, componentCount: components?.length });
+
+  if (!components || components.length === 0) {
+    return { error: 'No components found in changeset' };
+  }
+
+  const downloadId = `${tabId}_${Date.now()}`;
+  activeDownloads.set(downloadId, { tabId, changesetId, startTime: Date.now() });
+
+  try {
+    // Initialize ZIP
+    zipCreator.reset();
+    await zipCreator.createZip();
+
+    // Get session for API calls (needed for component body retrieval)
+    let sessionInfo = null;
+    try {
+      sessionInfo = await authHandler.getAuthenticatedSession(url, tabId);
+    } catch (e) {
+      logger.debug('Could not get session, will create metadata-only ZIP');
+    }
+
+    const serverUrl = sessionInfo?.serverUrl || new URL(url).origin;
+    const failed = [];
+    let completed = 0;
+
+    // Process each component
+    for (const component of components) {
+      try {
+        // Try to get component body via API if we have a session
+        let content = null;
+        let metadata = null;
+
+        if (sessionInfo?.authenticated) {
+          try {
+            const componentData = await salesforceAPI.getComponentBody(
+              component.type,
+              component.apiName || component.name,
+              serverUrl,
+              sessionInfo
+            );
+            content = componentData.content;
+            metadata = componentData.metadata;
+          } catch (apiError) {
+            // API failed, create metadata-only entry
+            logger.debug('API fetch failed for component', { name: component.name, type: component.type });
+          }
+        }
+
+        // Add component to ZIP
+        await zipCreator.addComponent({
+          name: component.apiName || component.name,
+          type: component.type,
+          content: content || `// ${component.type}: ${component.name}\n// Content not available - please retrieve via Salesforce IDE`,
+          metadata: metadata,
+        });
+
+        completed++;
+        await sendMessageToTab(tabId, {
+          action: 'download-progress',
+          completed,
+          total: components.length,
+          current: component.name,
+        });
+
+      } catch (error) {
+        failed.push({ component, error: extractErrorMessage(error) });
+        completed++;
+      }
+    }
+
+    // Generate ZIP
+    const zipBlob = await zipCreator.generateBlob();
+    const filename = generateFilename(changesetName);
+    const blobUrl = URL.createObjectURL(zipBlob);
+
+    await chrome.downloads.download({
+      url: blobUrl,
+      filename: filename,
+      saveAs: false,
+    });
+
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    zipCreator.reset();
+
+    await sendMessageToTab(tabId, {
+      action: 'download-complete',
+      filename,
+      success: components.length - failed.length,
+      failed,
+    });
+
+    activeDownloads.delete(downloadId);
+    return { success: true, filename };
+
+  } catch (error) {
+    const errorMsg = extractErrorMessage(error);
+    logger.error('Download failed', error);
+    
+    await sendMessageToTab(tabId, {
+      action: 'download-error',
+      error: errorMsg,
+    });
+
+    activeDownloads.delete(downloadId);
+    zipCreator.reset();
+    return { error: errorMsg };
+  }
+}
+
+/**
+ * Get current session info for popup
+ */
+async function getSessionInfo() {
+  try {
+    // Get active tab
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (!tab || !tab.url) {
+      return { authenticated: false };
+    }
+
+    const isSalesforce = tab.url.includes('salesforce.com') || tab.url.includes('force.com');
+    if (!isSalesforce) {
+      return { authenticated: false, reason: 'Not on Salesforce' };
+    }
+
+    const sessionInfo = await authHandler.getAuthenticatedSession(tab.url, tab.id);
+    
+    if (sessionInfo.authenticated) {
+      // Try to get org info
+      let orgName = '';
+      try {
+        const orgInfo = await salesforceAPI.getOrgInfo(sessionInfo.serverUrl, sessionInfo);
+        orgName = orgInfo?.Name || orgInfo?.OrganizationName || '';
+      } catch {
+        // Extract from URL
+        const urlMatch = tab.url.match(/https?:\/\/([^.]+)/);
+        orgName = urlMatch ? urlMatch[1] : 'Salesforce Org';
+      }
+      
+      return {
+        authenticated: true,
+        orgName,
+        serverUrl: sessionInfo.serverUrl,
+      };
+    }
+    
+    return { authenticated: false };
+  } catch (error) {
+    return { authenticated: false };
+  }
+}
+
+/**
+ * Message listener
+ */
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === 'download-changeset') {
+    handleDownloadChangeset(message, sender)
+      .then(sendResponse)
+      .catch(error => sendResponse({ error: extractErrorMessage(error) }));
+    return true;
+  }
+  
+  if (message.action === 'get-session-info') {
+    getSessionInfo()
+      .then(sendResponse)
+      .catch(() => sendResponse({ authenticated: false }));
+    return true;
+  }
+  
+  if (message.action === 'get-changeset-from-tab') {
+    // Forward to content script
+    chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {
+      if (tabs[0]?.id) {
+        try {
+          const response = await chrome.tabs.sendMessage(tabs[0].id, { action: 'get-changeset-info' });
+          sendResponse(response);
+        } catch {
+          sendResponse({ isChangesetPage: false });
+        }
+      } else {
+        sendResponse({ isChangesetPage: false });
+      }
+    });
+    return true;
+  }
+
+  return false;
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  logger.info('Extension installed');
+});

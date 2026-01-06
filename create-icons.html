@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Create Extension Icons</title>
+    <style>
+        body { font-family: Arial, sans-serif; padding: 20px; }
+        canvas { border: 1px solid #ccc; margin: 10px; }
+        button { padding: 10px 20px; margin: 5px; }
+    </style>
+</head>
+<body>
+    <h1>Create Extension Icons</h1>
+    <p>Click the buttons below to generate and download icon files:</p>
+    
+    <div>
+        <canvas id="icon16" width="16" height="16"></canvas>
+        <button onclick="downloadIcon(16)">Download icon16.png</button>
+    </div>
+    
+    <div>
+        <canvas id="icon48" width="48" height="48"></canvas>
+        <button onclick="downloadIcon(48)">Download icon48.png</button>
+    </div>
+    
+    <div>
+        <canvas id="icon128" width="128" height="128"></canvas>
+        <button onclick="downloadIcon(128)">Download icon128.png</button>
+    </div>
+
+    <script>
+        function drawIcon(canvas, size) {
+            const ctx = canvas.getContext('2d');
+            
+            // Background
+            ctx.fillStyle = '#0176d3';
+            ctx.fillRect(0, 0, size, size);
+            
+            // Draw download arrow (white)
+            ctx.fillStyle = '#ffffff';
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = Math.max(1, size / 16);
+            
+            const centerX = size / 2;
+            const centerY = size / 2;
+            const arrowSize = size / 3;
+            
+            // Arrow pointing down
+            ctx.beginPath();
+            ctx.moveTo(centerX, centerY + arrowSize / 2);
+            ctx.lineTo(centerX - arrowSize / 2, centerY - arrowSize / 4);
+            ctx.lineTo(centerX + arrowSize / 2, centerY - arrowSize / 4);
+            ctx.closePath();
+            ctx.fill();
+            
+            // Horizontal line
+            ctx.beginPath();
+            ctx.moveTo(centerX - arrowSize / 2, centerY - arrowSize / 4);
+            ctx.lineTo(centerX + arrowSize / 2, centerY - arrowSize / 4);
+            ctx.stroke();
+        }
+        
+        function downloadIcon(size) {
+            const canvas = document.getElementById('icon' + size);
+            canvas.toBlob(function(blob) {
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'icon' + size + '.png';
+                a.click();
+                URL.revokeObjectURL(url);
+            });
+        }
+        
+        // Draw icons on load
+        window.onload = function() {
+            drawIcon(document.getElementById('icon16'), 16);
+            drawIcon(document.getElementById('icon48'), 48);
+            drawIcon(document.getElementById('icon128'), 128);
+        };
+    </script>
+</body>
+</html>
+

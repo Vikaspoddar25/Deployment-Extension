@@ -1,0 +1,323 @@
+/**
+ * Styles for injected UI elements
+ * Distinct but professional styling that matches Salesforce design
+ */
+
+/* Download Button */
+.sf-changeset-download-btn {
+  position: relative;
+  margin-left: 0.5rem;
+  background: linear-gradient(135deg, #0176d3 0%, #005fb2 100%);
+  border: 1px solid #0176d3;
+  color: #ffffff;
+  font-weight: 500;
+  transition: all 0.2s ease;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.sf-changeset-download-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #005fb2 0%, #014486 100%);
+  border-color: #005fb2;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.15);
+  transform: translateY(-1px);
+}
+
+.sf-changeset-download-btn:active:not(:disabled) {
+  transform: translateY(0);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.sf-changeset-download-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  background: #c9c9c9;
+  border-color: #c9c9c9;
+}
+
+.sf-changeset-download-btn.loading {
+  pointer-events: none;
+}
+
+.sf-changeset-download-btn .button-spinner {
+  display: inline-block;
+  margin-left: 0.5rem;
+  vertical-align: middle;
+}
+
+.sf-changeset-download-btn svg {
+  width: 1rem;
+  height: 1rem;
+  margin-right: 0.25rem;
+  vertical-align: middle;
+}
+
+/* Download Icon (fallback if SVG not available) */
+.sf-changeset-download-btn::before {
+  content: "⬇";
+  margin-right: 0.25rem;
+  font-size: 0.875rem;
+}
+
+/* Confirmation Dialog */
+.sf-changeset-confirm-dialog {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sf-changeset-confirm-dialog .dialog-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(2px);
+}
+
+.sf-changeset-confirm-dialog .dialog-content {
+  position: relative;
+  background: #ffffff;
+  border-radius: 0.25rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  padding: 1.5rem;
+  min-width: 400px;
+  max-width: 500px;
+  z-index: 10001;
+  animation: dialogSlideIn 0.3s ease;
+}
+
+@keyframes dialogSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sf-changeset-confirm-dialog h2 {
+  margin: 0 0 1rem 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: #080707;
+}
+
+.sf-changeset-confirm-dialog p {
+  margin: 0.75rem 0;
+  color: #3e3e3c;
+  line-height: 1.5;
+}
+
+.sf-changeset-confirm-dialog .dialog-info {
+  background: #f3f2f2;
+  border-radius: 0.25rem;
+  padding: 1rem;
+  margin: 1rem 0;
+}
+
+.sf-changeset-confirm-dialog .dialog-info p {
+  margin: 0.5rem 0;
+  font-size: 0.875rem;
+}
+
+.sf-changeset-confirm-dialog .dialog-info strong {
+  color: #080707;
+  font-weight: 600;
+}
+
+.sf-changeset-confirm-dialog .dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.sf-changeset-confirm-dialog .dialog-actions button {
+  padding: 0.5rem 1rem;
+  border-radius: 0.25rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 1px solid;
+}
+
+.sf-changeset-confirm-dialog .cancel-btn {
+  background: #ffffff;
+  border-color: #c9c9c9;
+  color: #080707;
+}
+
+.sf-changeset-confirm-dialog .cancel-btn:hover {
+  background: #f3f2f2;
+  border-color: #a8a8a8;
+}
+
+.sf-changeset-confirm-dialog .confirm-btn {
+  background: linear-gradient(135deg, #0176d3 0%, #005fb2 100%);
+  border-color: #0176d3;
+  color: #ffffff;
+}
+
+.sf-changeset-confirm-dialog .confirm-btn:hover {
+  background: linear-gradient(135deg, #005fb2 0%, #014486 100%);
+  border-color: #005fb2;
+}
+
+/* Toast Notifications */
+.sf-changeset-toast {
+  position: fixed;
+  bottom: 1rem;
+  right: 1rem;
+  background: #ffffff;
+  border-radius: 0.25rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  padding: 1rem 1.5rem;
+  min-width: 300px;
+  max-width: 400px;
+  z-index: 9999;
+  opacity: 0;
+  transform: translateY(20px);
+  transition: all 0.3s ease;
+  border-left: 4px solid #0176d3;
+}
+
+.sf-changeset-toast.show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.sf-changeset-toast.success {
+  border-left-color: #2e844a;
+  background: #f0f8f4;
+}
+
+.sf-changeset-toast.error {
+  border-left-color: #c23934;
+  background: #fef7f7;
+}
+
+.sf-changeset-toast.warning {
+  border-left-color: #ffb75d;
+  background: #fffaf5;
+}
+
+.sf-changeset-toast.info {
+  border-left-color: #0176d3;
+  background: #f0f8fc;
+}
+
+/* Error Modal */
+.sf-changeset-error-modal {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.sf-changeset-error-modal .modal-content {
+  background: #ffffff;
+  border-radius: 0.25rem;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  padding: 1.5rem;
+  min-width: 400px;
+  max-width: 600px;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+
+.sf-changeset-error-modal h2 {
+  margin: 0 0 1rem 0;
+  color: #c23934;
+  font-size: 1.25rem;
+}
+
+.sf-changeset-error-modal .error-details {
+  background: #fef7f7;
+  border: 1px solid #f4a5a0;
+  border-radius: 0.25rem;
+  padding: 1rem;
+  margin: 1rem 0;
+  font-family: monospace;
+  font-size: 0.875rem;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+/* Progress Bar */
+.sf-changeset-progress {
+  width: 100%;
+  height: 0.5rem;
+  background: #e5e5e5;
+  border-radius: 0.25rem;
+  overflow: hidden;
+  margin: 1rem 0;
+}
+
+.sf-changeset-progress .progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #0176d3 0%, #005fb2 100%);
+  transition: width 0.3s ease;
+  border-radius: 0.25rem;
+}
+
+/* Spinner */
+.slds-spinner {
+  display: inline-block;
+  position: relative;
+  width: 1rem;
+  height: 1rem;
+}
+
+.slds-spinner_x-small {
+  width: 1rem;
+  height: 1rem;
+}
+
+.slds-spinner::before,
+.slds-spinner::after {
+  content: '';
+  position: absolute;
+  border: 2px solid #0176d3;
+  border-top-color: transparent;
+  border-radius: 50%;
+  width: 100%;
+  height: 100%;
+  animation: spin 0.6s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .sf-changeset-confirm-dialog .dialog-content {
+    min-width: 90%;
+    margin: 1rem;
+  }
+
+  .sf-changeset-toast {
+    min-width: 250px;
+    max-width: 90%;
+    right: 0.5rem;
+    left: 0.5rem;
+  }
+}
+
