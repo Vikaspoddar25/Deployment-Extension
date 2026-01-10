@@ -2,7 +2,8 @@
  * Verbose logging utility for debugging and error tracking
  */
 
-const LOG_LEVELS = {
+// Use var for global scope in service worker
+var LOG_LEVELS = {
   DEBUG: 0,
   INFO: 1,
   WARN: 2,
@@ -149,11 +150,9 @@ class Logger {
   }
 }
 
-// Create singleton instance
-const logger = new Logger();
+// Create singleton instance (use var for global scope)
+var logger = new Logger();
 
-// Export to global scope for importScripts
-if (typeof self !== 'undefined') {
-  self.logger = logger;
-}
+// Also assign to self for explicit access
+self.logger = logger;
 

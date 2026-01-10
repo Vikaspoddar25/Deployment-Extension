@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Salesforce OAuth Callback</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, sans-serif;
+      background: linear-gradient(135deg, #1a1a2e 0%, #16213e 100%);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+    }
+
+    .container {
+      text-align: center;
+      padding: 40px;
+      background: rgba(255, 255, 255, 0.1);
+      border-radius: 16px;
+      backdrop-filter: blur(10px);
+      max-width: 400px;
+    }
+
+    .spinner {
+      width: 50px;
+      height: 50px;
+      border: 4px solid rgba(255, 255, 255, 0.3);
+      border-top-color: #00a1e0;
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 20px;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    h1 {
+      font-size: 24px;
+      margin-bottom: 10px;
+      color: #fff;
+    }
+
+    p {
+      color: rgba(255, 255, 255, 0.7);
+      font-size: 14px;
+    }
+
+    .success {
+      color: #4caf50;
+    }
+
+    .error {
+      color: #f44336;
+    }
+
+    .message {
+      margin-top: 20px;
+      padding: 15px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.1);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="spinner" id="spinner"></div>
+    <h1 id="title">Authenticating...</h1>
+    <p id="status">Processing OAuth callback</p>
+    <div class="message" id="message" style="display: none;"></div>
+  </div>
+
+  <script>
+    (function() {
+      const spinner = document.getElementById('spinner');
+      const title = document.getElementById('title');
+      const status = document.getElementById('status');
+      const message = document.getElementById('message');
+
+      function showSuccess(msg) {
+        spinner.style.display = 'none';
+        title.textContent = 'Success!';
+        title.className = 'success';
+        status.textContent = msg || 'Authentication completed successfully.';
+        message.style.display = 'block';
+        message.innerHTML = 'You can close this window and return to Salesforce.';
+      }
+
+      function showError(msg) {
+        spinner.style.display = 'none';
+        title.textContent = 'Authentication Failed';
+        title.className = 'error';
+        status.textContent = msg || 'An error occurred during authentication.';
+        message.style.display = 'block';
+        message.innerHTML = 'Please close this window and try again.';
+      }
+
+      // Parse OAuth callback parameters
+      const urlParams = new URLSearchParams(window.location.search);
+      const hashParams = new URLSearchParams(window.location.hash.substring(1));
+
+      const code = urlParams.get('code');
+      const error = urlParams.get('error');
+      const errorDescription = urlParams.get('error_description');
+      
+      // Also check hash for implicit flow
+      const accessToken = hashParams.get('access_token');
+      const instanceUrl = hashParams.get('instance_url');
+
+      if (error) {
+        showError(errorDescription || error);
+        return;
+      }
+
+      if (accessToken && instanceUrl) {
+        // Implicit flow - token in URL hash
+        chrome.runtime.sendMessage({
+          action: 'oauth-callback',
+          type: 'implicit',
+          accessToken: accessToken,
+          instanceUrl: instanceUrl,
+          refreshToken: hashParams.get('refresh_token'),
+        }, (response) => {
+          if (response && response.success) {
+            showSuccess('Connected to Salesforce!');
+            setTimeout(() => window.close(), 2000);
+          } else {
+            showError(response?.error || 'Failed to save authentication.');
+          }
+        });
+        return;
+      }
+
+      if (code) {
+        // Authorization code flow
+        chrome.runtime.sendMessage({
+          action: 'oauth-callback',
+          type: 'code',
+          code: code,
+        }, (response) => {
+          if (response && response.success) {
+            showSuccess('Connected to Salesforce!');
+            setTimeout(() => window.close(), 2000);
+          } else {
+            showError(response?.error || 'Failed to exchange authorization code.');
+          }
+        });
+        return;
+      }
+
+      // No valid OAuth response
+      showError('No authorization code or token received.');
+    })();
+  </script>
+</body>
+</html>
+

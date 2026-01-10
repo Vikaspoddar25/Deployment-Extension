@@ -3,9 +3,7 @@
  * Supports session-based auth (primary) and OAuth fallback
  */
 
-// Use globals when loaded via importScripts, otherwise import
-const CONFIG = typeof self !== 'undefined' && self.CONFIG ? self.CONFIG : {};
-const logger = typeof self !== 'undefined' && self.logger ? self.logger : console;
+// Globals are set by importScripts - CONFIG and logger available from previous scripts
 
 class AuthHandler {
   constructor() {
@@ -382,11 +380,9 @@ class AuthHandler {
   }
 }
 
-// Create singleton instance
-const authHandler = new AuthHandler();
+// Create singleton instance (use var for global scope)
+var authHandler = new AuthHandler();
 
-// Export to global scope for importScripts
-if (typeof self !== 'undefined') {
-  self.authHandler = authHandler;
-}
+// Also assign to self for explicit access
+self.authHandler = authHandler;
 

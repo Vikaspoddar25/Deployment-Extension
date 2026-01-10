@@ -2,7 +2,8 @@
  * Configuration and constants
  */
 
-const CONFIG = {
+// Use var for global scope in service worker
+var CONFIG = {
   // Salesforce API settings
   API: {
     DEFAULT_VERSION: '58.0',
@@ -66,7 +67,7 @@ const CONFIG = {
   // Authentication
   AUTH: {
     SESSION_COOKIE: 'sid',
-    OAUTH_REDIRECT_URI: chrome.runtime.getURL('popup/oauth.html'),
+    get OAUTH_REDIRECT_URI() { return chrome.runtime.getURL('popup/oauth.html'); },
     TOKEN_STORAGE_KEY: 'sf_oauth_tokens',
     SESSION_STORAGE_KEY: 'sf_session_info',
   },
@@ -110,8 +111,6 @@ const CONFIG = {
   },
 };
 
-// Export to global scope for importScripts
-if (typeof self !== 'undefined') {
-  self.CONFIG = CONFIG;
-}
+// Also assign to self for explicit access
+self.CONFIG = CONFIG;
 

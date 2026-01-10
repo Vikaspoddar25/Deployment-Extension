@@ -3,9 +3,7 @@
  * Creates ZIP files with standard Salesforce metadata structure
  */
 
-// Use globals when loaded via importScripts
-const CONFIG = typeof self !== 'undefined' && self.CONFIG ? self.CONFIG : {};
-const logger = typeof self !== 'undefined' && self.logger ? self.logger : console;
+// Globals are set by importScripts - CONFIG and logger available from previous scripts
 
 class ZipCreator {
   constructor() {
@@ -104,31 +102,53 @@ class ZipCreator {
         content,
         metadata,
         fileName,
+        bundleFiles,
+        isBundle,
       } = component;
 
-      logger.debug('Adding component to ZIP', { name, type });
+      logger.debug('Adding component to ZIP', { name, type, isBundle, bundleFileCount: bundleFiles?.length });
 
       const folder = this.getComponentFolder(type);
       const extension = this.getComponentExtension(type);
       const metaExtension = this.getMetadataExtension(type);
 
-      // Add main component file
-      const componentFileName = fileName || `${name}${extension}`;
-      const componentPath = `${folder}/${componentFileName}`;
-      
-      if (content) {
-        this.zip.file(componentPath, content);
-        logger.debug('Component file added', { path: componentPath });
-      }
+      // Handle bundle components (LWC, Aura)
+      if (isBundle && bundleFiles && bundleFiles.length > 0) {
+        for (const bundleFile of bundleFiles) {
+          // Use the filePath from the bundle or construct it
+          let filePath = bundleFile.filePath;
+          if (!filePath.startsWith(CONFIG.ZIP.BASE_PATH)) {
+            filePath = `${CONFIG.ZIP.BASE_PATH}/${filePath}`;
+          }
+          this.zip.file(filePath, bundleFile.content || '');
+          logger.debug('Bundle file added', { path: filePath });
+        }
+        
+        // Add meta.xml for the bundle
+        if (metadata) {
+          const metaPath = `${folder}/${name}/${name}.js-meta.xml`;
+          const metaContent = this.generateBundleMetadataXML(component);
+          this.zip.file(metaPath, metaContent);
+        }
+      } else {
+        // Add main component file
+        const componentFileName = fileName || `${name}${extension}`;
+        const componentPath = `${folder}/${componentFileName}`;
+        
+        if (content) {
+          this.zip.file(componentPath, content);
+          logger.debug('Component file added', { path: componentPath });
+        }
 
-      // Add metadata file
-      if (metadata) {
-        const metadataPath = `${folder}/${name}${metaExtension}`;
-        const metadataContent = typeof metadata === 'string' 
-          ? metadata 
-          : this.generateMetadataXML(component);
-        this.zip.file(metadataPath, metadataContent);
-        logger.debug('Metadata file added', { path: metadataPath });
+        // Add metadata file
+        if (metadata) {
+          const metadataPath = `${folder}/${name}${metaExtension}`;
+          const metadataContent = typeof metadata === 'string' 
+            ? metadata 
+            : this.generateMetadataXML(component);
+          this.zip.file(metadataPath, metadataContent);
+          logger.debug('Metadata file added', { path: metadataPath });
+        }
       }
 
       // Track component for package.xml
@@ -142,6 +162,28 @@ class ZipCreator {
       logger.error('Error adding component to ZIP', error, { component });
       throw error;
     }
+  }
+
+  /**
+   * Generate metadata XML for LWC/Aura bundle
+   */
+  generateBundleMetadataXML(component) {
+    const { type, name, apiVersion = '58.0' } = component.metadata || {};
+    const version = apiVersion || '58.0';
+    
+    if (component.type === 'Lightning Web Component' || component.type === 'LightningComponentBundle') {
+      return `<?xml version="1.0" encoding="UTF-8"?>
+<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>${version}</apiVersion>
+    <isExposed>false</isExposed>
+</LightningComponentBundle>`;
+    }
+    
+    // Aura bundle
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<AuraDefinitionBundle xmlns="http://soap.sforce.com/2006/04/metadata">
+    <apiVersion>${version}</apiVersion>
+</AuraDefinitionBundle>`;
   }
 
   /**
@@ -296,11 +338,9 @@ class ZipCreator {
   }
 }
 
-// Create singleton instance
-const zipCreator = new ZipCreator();
+// Create singleton instance (use var for global scope)
+var zipCreator = new ZipCreator();
 
-// Export to global scope for importScripts
-if (typeof self !== 'undefined') {
-  self.zipCreator = zipCreator;
-}
+// Also assign to self for explicit access
+self.zipCreator = zipCreator;
 

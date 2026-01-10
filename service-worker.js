@@ -3,13 +3,17 @@
  * Uses components scraped from page instead of deprecated API
  */
 
-// Load all dependencies via importScripts (non-module service worker)
-importScripts('../lib/jszip.min.js');
-importScripts('../utils/config.js');
-importScripts('../utils/logger.js');
-importScripts('../utils/auth.js');
-importScripts('../utils/api.js');
-importScripts('../utils/zip.js');
+// Load all dependencies via importScripts (paths from extension root)
+try {
+  importScripts('lib/jszip.min.js');
+  importScripts('utils/config.js');
+  importScripts('utils/logger.js');
+  importScripts('utils/auth.js');
+  importScripts('utils/api.js');
+  importScripts('utils/zip.js');
+} catch (e) {
+  console.error('Failed to load scripts:', e);
+}
 
 // Track active downloads
 const activeDownloads = new Map();
@@ -112,6 +116,8 @@ async function handleDownloadChangeset(message, sender) {
         // Try to get component body via API if we have a session
         let content = null;
         let metadata = null;
+        let bundleFiles = null;
+        let isBundle = false;
 
         if (sessionInfo?.authenticated) {
           try {
@@ -123,6 +129,8 @@ async function handleDownloadChangeset(message, sender) {
             );
             content = componentData.content;
             metadata = componentData.metadata;
+            bundleFiles = componentData.bundleFiles;
+            isBundle = componentData.isBundle || false;
           } catch (apiError) {
             // API failed, create metadata-only entry
             logger.debug('API fetch failed for component', { name: component.name, type: component.type });
@@ -133,8 +141,10 @@ async function handleDownloadChangeset(message, sender) {
         await zipCreator.addComponent({
           name: component.apiName || component.name,
           type: component.type,
-          content: content || `// ${component.type}: ${component.name}\n// Content not available - please retrieve via Salesforce IDE`,
+          content: content || (isBundle ? null : `// ${component.type}: ${component.name}\n// Content not available - please retrieve via Salesforce IDE`),
           metadata: metadata,
+          bundleFiles: bundleFiles,
+          isBundle: isBundle,
         });
 
         completed++;
@@ -154,15 +164,20 @@ async function handleDownloadChangeset(message, sender) {
     // Generate ZIP
     const zipBlob = await zipCreator.generateBlob();
     const filename = generateFilename(changesetName);
-    const blobUrl = URL.createObjectURL(zipBlob);
+    
+    // Convert blob to base64 data URL (URL.createObjectURL not available in service workers)
+    const arrayBuffer = await zipBlob.arrayBuffer();
+    const base64 = btoa(
+      new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
+    );
+    const dataUrl = `data:application/zip;base64,${base64}`;
 
     await chrome.downloads.download({
-      url: blobUrl,
+      url: dataUrl,
       filename: filename,
       saveAs: false,
     });
 
-    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     zipCreator.reset();
 
     await sendMessageToTab(tabId, {
@@ -274,3 +289,4 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 chrome.runtime.onInstalled.addListener(() => {
   logger.info('Extension installed');
 });
+

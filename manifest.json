@@ -14,16 +14,18 @@
   ],
   "host_permissions": [
     "https://*.salesforce.com/*",
+    "https://*.salesforce-setup.com/*",
     "https://*.force.com/*",
     "https://login.salesforce.com/*"
   ],
   "background": {
-    "service_worker": "background/background.js"
+    "service_worker": "service-worker.js"
   },
   "content_scripts": [
     {
       "matches": [
         "https://*.salesforce.com/*",
+        "https://*.salesforce-setup.com/*",
         "https://*.force.com/*"
       ],
       "js": ["content/content.js"],
@@ -46,10 +48,12 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["lib/jszip.min.js"],
+      "resources": ["lib/jszip.min.js", "popup/oauth.html"],
       "matches": [
         "https://*.salesforce.com/*",
-        "https://*.force.com/*"
+        "https://*.salesforce-setup.com/*",
+        "https://*.force.com/*",
+        "https://login.salesforce.com/*"
       ]
     }
   ]
