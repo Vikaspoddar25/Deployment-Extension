@@ -78,7 +78,194 @@ function extractErrorMessage(error) {
 }
 
 /**
+ * Download via Metadata API retrieve (single call, then poll for ZIP)
+ * Returns { used: true } on success; { used: false } to trigger Tooling API fallback.
+ */
+async function downloadViaMetadataRetrieve(components, changesetName, url, tabId) {
+  try {
+    const sessionInfo = await authHandler.getAuthenticatedSession(url, tabId);
+    if (!sessionInfo?.authenticated) {
+      return { used: false };
+    }
+
+    const serverUrl = sessionInfo.serverUrl || new URL(url).origin;
+    const packageTypes = salesforceAPI.buildPackageTypesFromComponents(components);
+    if (!packageTypes || packageTypes.length === 0) {
+      logger.debug('No package types from components, skip Metadata API');
+      return { used: false };
+    }
+
+    await salesforceAPI.detectAPIVersion(serverUrl, sessionInfo);
+
+    let retrieveId;
+    try {
+      const result = await salesforceAPI.retrieve(packageTypes, serverUrl, sessionInfo);
+      retrieveId = result.id;
+    } catch (e) {
+      logger.debug('Metadata API retrieve failed, will fallback', e.message || e);
+      return { used: false };
+    }
+
+    const pollIntervalMs = 2500;
+    const maxWaitMs = 300000; // 5 minutes
+    const start = Date.now();
+
+    await sendMessageToTab(tabId, {
+      action: 'download-progress',
+      completed: 0,
+      total: components.length,
+      current: 'Retrieving metadata from Salesforce...',
+    });
+
+    while (Date.now() - start < maxWaitMs) {
+      await new Promise(r => setTimeout(r, pollIntervalMs));
+
+      let status;
+      try {
+        status = await salesforceAPI.checkRetrieveStatus(retrieveId, serverUrl, sessionInfo);
+      } catch (e) {
+        logger.debug('checkRetrieveStatus failed', e.message || e);
+        return { used: false };
+      }
+
+      if (!status.done) {
+        continue;
+      }
+
+      if (status.success && status.zipFile) {
+        const binary = atob(status.zipFile);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        const zipBlob = new Blob([bytes], { type: 'application/zip' });
+        const filename = generateFilename(changesetName);
+        const arrayBuffer = await zipBlob.arrayBuffer();
+        const base64 = btoa(
+          new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
+        );
+        const dataUrl = `data:application/zip;base64,${base64}`;
+
+        await chrome.downloads.download({
+          url: dataUrl,
+          filename: filename,
+          saveAs: false,
+        });
+
+        await sendMessageToTab(tabId, {
+          action: 'download-complete',
+          filename,
+          success: components.length,
+          failed: [],
+        });
+        return { used: true };
+      }
+
+      logger.debug('Retrieve completed but failed or no zip', status);
+      return { used: false };
+    }
+
+    logger.debug('Metadata retrieve timed out');
+    return { used: false };
+  } catch (e) {
+    logger.debug('downloadViaMetadataRetrieve error, fallback', e.message || e);
+    return { used: false };
+  }
+}
+
+/**
+ * Fallback: download each component via Tooling API and build ZIP
+ */
+async function downloadViaToolingAPI(components, changesetName, url, tabId) {
+  zipCreator.reset();
+  await zipCreator.createZip();
+
+  let sessionInfo = null;
+  try {
+    sessionInfo = await authHandler.getAuthenticatedSession(url, tabId);
+  } catch (e) {
+    logger.debug('Could not get session, will create metadata-only ZIP');
+  }
+
+  const serverUrl = sessionInfo?.serverUrl || new URL(url).origin;
+  const failed = [];
+  let completed = 0;
+
+  for (const component of components) {
+    try {
+      let content = null;
+      let metadata = null;
+      let bundleFiles = null;
+      let isBundle = false;
+
+      if (sessionInfo?.authenticated) {
+        try {
+          const componentData = await salesforceAPI.getComponentBody(
+            component.type,
+            component.apiName || component.name,
+            serverUrl,
+            sessionInfo
+          );
+          content = componentData.content;
+          metadata = componentData.metadata;
+          bundleFiles = componentData.bundleFiles;
+          isBundle = componentData.isBundle || false;
+        } catch (apiError) {
+          logger.debug('API fetch failed for component', { name: component.name, type: component.type });
+        }
+      }
+
+      await zipCreator.addComponent({
+        name: component.apiName || component.name,
+        type: component.type,
+        content: content || (isBundle ? null : `// ${component.type}: ${component.name}\n// Content not available - please retrieve via Salesforce IDE`),
+        metadata: metadata,
+        bundleFiles: bundleFiles,
+        isBundle: isBundle,
+      });
+
+      completed++;
+      await sendMessageToTab(tabId, {
+        action: 'download-progress',
+        completed,
+        total: components.length,
+        current: component.name,
+      });
+    } catch (error) {
+      failed.push({ component, error: extractErrorMessage(error) });
+      completed++;
+    }
+  }
+
+  const zipBlob = await zipCreator.generateBlob();
+  const filename = generateFilename(changesetName);
+  const arrayBuffer = await zipBlob.arrayBuffer();
+  const base64 = btoa(
+    new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
+  );
+  const dataUrl = `data:application/zip;base64,${base64}`;
+
+  await chrome.downloads.download({
+    url: dataUrl,
+    filename: filename,
+    saveAs: false,
+  });
+
+  zipCreator.reset();
+
+  await sendMessageToTab(tabId, {
+    action: 'download-complete',
+    filename,
+    success: components.length - failed.length,
+    failed,
+  });
+
+  return { success: true, filename };
+}
+
+/**
  * Handle download changeset request
+ * Tries Metadata API retrieve first; falls back to Tooling API per-component download.
  */
 async function handleDownloadChangeset(message, sender) {
   const { changesetId, changesetName, changesetType, components, url } = message;
@@ -94,106 +281,19 @@ async function handleDownloadChangeset(message, sender) {
   activeDownloads.set(downloadId, { tabId, changesetId, startTime: Date.now() });
 
   try {
-    // Initialize ZIP
-    zipCreator.reset();
-    await zipCreator.createZip();
-
-    // Get session for API calls (needed for component body retrieval)
-    let sessionInfo = null;
-    try {
-      sessionInfo = await authHandler.getAuthenticatedSession(url, tabId);
-    } catch (e) {
-      logger.debug('Could not get session, will create metadata-only ZIP');
+    const metadataResult = await downloadViaMetadataRetrieve(components, changesetName, url, tabId);
+    if (metadataResult.used) {
+      activeDownloads.delete(downloadId);
+      return { success: true, method: 'metadata-api' };
     }
 
-    const serverUrl = sessionInfo?.serverUrl || new URL(url).origin;
-    const failed = [];
-    let completed = 0;
-
-    // Process each component
-    for (const component of components) {
-      try {
-        // Try to get component body via API if we have a session
-        let content = null;
-        let metadata = null;
-        let bundleFiles = null;
-        let isBundle = false;
-
-        if (sessionInfo?.authenticated) {
-          try {
-            const componentData = await salesforceAPI.getComponentBody(
-              component.type,
-              component.apiName || component.name,
-              serverUrl,
-              sessionInfo
-            );
-            content = componentData.content;
-            metadata = componentData.metadata;
-            bundleFiles = componentData.bundleFiles;
-            isBundle = componentData.isBundle || false;
-          } catch (apiError) {
-            // API failed, create metadata-only entry
-            logger.debug('API fetch failed for component', { name: component.name, type: component.type });
-          }
-        }
-
-        // Add component to ZIP
-        await zipCreator.addComponent({
-          name: component.apiName || component.name,
-          type: component.type,
-          content: content || (isBundle ? null : `// ${component.type}: ${component.name}\n// Content not available - please retrieve via Salesforce IDE`),
-          metadata: metadata,
-          bundleFiles: bundleFiles,
-          isBundle: isBundle,
-        });
-
-        completed++;
-        await sendMessageToTab(tabId, {
-          action: 'download-progress',
-          completed,
-          total: components.length,
-          current: component.name,
-        });
-
-      } catch (error) {
-        failed.push({ component, error: extractErrorMessage(error) });
-        completed++;
-      }
-    }
-
-    // Generate ZIP
-    const zipBlob = await zipCreator.generateBlob();
-    const filename = generateFilename(changesetName);
-    
-    // Convert blob to base64 data URL (URL.createObjectURL not available in service workers)
-    const arrayBuffer = await zipBlob.arrayBuffer();
-    const base64 = btoa(
-      new Uint8Array(arrayBuffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
-    );
-    const dataUrl = `data:application/zip;base64,${base64}`;
-
-    await chrome.downloads.download({
-      url: dataUrl,
-      filename: filename,
-      saveAs: false,
-    });
-
-    zipCreator.reset();
-
-    await sendMessageToTab(tabId, {
-      action: 'download-complete',
-      filename,
-      success: components.length - failed.length,
-      failed,
-    });
-
+    const fallbackResult = await downloadViaToolingAPI(components, changesetName, url, tabId);
     activeDownloads.delete(downloadId);
-    return { success: true, filename };
-
+    return { success: true, method: 'tooling-api', filename: fallbackResult.filename };
   } catch (error) {
     const errorMsg = extractErrorMessage(error);
     logger.error('Download failed', error);
-    
+
     await sendMessageToTab(tabId, {
       action: 'download-error',
       error: errorMsg,

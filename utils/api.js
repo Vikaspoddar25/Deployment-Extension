@@ -28,6 +28,198 @@ class SalesforceAPI {
   }
 
   /**
+   * Escape string for XML (SOAP body)
+   */
+  escapeXml(str) {
+    if (!str) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  }
+
+  /**
+   * Build package types array for Metadata API retrieve from scraped components.
+   * Groups components by Metadata API type; skips unmapped types.
+   * @param {Array<{name: string, type: string, apiName?: string}>} components
+   * @returns {Array<{name: string, members: string[]}>}
+   */
+  buildPackageTypesFromComponents(components) {
+    const map = CONFIG.METADATA_TYPE_MAP || {};
+    const byType = {};
+
+    for (const comp of components || []) {
+      const displayType = (comp.type || '').trim();
+      const memberName = (comp.apiName || comp.name || '').trim();
+      if (!memberName) continue;
+
+      const apiType = map[displayType];
+      if (!apiType) {
+        logger.debug('No Metadata API mapping for type', { displayType, memberName });
+        continue;
+      }
+
+      if (!byType[apiType]) {
+        byType[apiType] = [];
+      }
+      if (!byType[apiType].includes(memberName)) {
+        byType[apiType].push(memberName);
+      }
+    }
+
+    return Object.keys(byType).map(name => ({ name, members: byType[name] }));
+  }
+
+  /**
+   * Initiate Metadata API retrieve (async). Returns job id for polling.
+   * @param {Array<{name: string, members: string[]}>} packageTypes
+   * @param {string} serverUrl
+   * @param {object} sessionInfo
+   * @returns {Promise<{id: string}>}
+   */
+  async retrieve(packageTypes, serverUrl, sessionInfo) {
+    if (!this.apiVersion) {
+      await this.detectAPIVersion(serverUrl, sessionInfo);
+    }
+
+    if (!packageTypes || packageTypes.length === 0) {
+      throw new Error('No package types to retrieve');
+    }
+
+    const version = this.apiVersion;
+    const sessionId = sessionInfo.sessionId || sessionInfo.accessToken || '';
+
+    const typesXml = packageTypes.map(t => {
+      const membersXml = (t.members || [])
+        .map(m => `<members>${this.escapeXml(m)}</members>`)
+        .join('');
+      return `<types>${membersXml}<name>${this.escapeXml(t.name)}</name></types>`;
+    }).join('');
+
+    const body = `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:met="http://soap.sforce.com/2006/04/metadata">
+  <soapenv:Header>
+    <met:SessionHeader>
+      <met:sessionId>${this.escapeXml(sessionId)}</met:sessionId>
+    </met:SessionHeader>
+  </soapenv:Header>
+  <soapenv:Body>
+    <met:retrieve>
+      <met:retrieveRequest>
+        <met:apiVersion>${this.escapeXml(version)}</met:apiVersion>
+        <met:unpackaged>${typesXml}</met:unpackaged>
+      </met:retrieveRequest>
+    </met:retrieve>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+
+    const url = `${serverUrl.replace(/\/$/, '')}/services/Soap/m/${version}`;
+    const headers = authHandler.getAuthHeaders(sessionInfo);
+    const reqHeaders = {
+      ...headers,
+      'Content-Type': 'text/xml; charset=utf-8',
+      'SOAPAction': '""',
+    };
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: reqHeaders,
+      body: body,
+    });
+
+    const text = await response.text();
+    if (!response.ok) {
+      logger.debug('Metadata retrieve request failed', { status: response.status, text: text.slice(0, 500) });
+      throw new Error(`Metadata API retrieve failed: ${response.status}`);
+    }
+
+    const idMatch = text.match(/<(?:\w+:)?id>([^<]+)<\/(?:\w+:)?id>/);
+    if (!idMatch || !idMatch[1]) {
+      const faultMatch = text.match(/<faultstring>([^<]*)<\/faultstring>/);
+      const fault = faultMatch ? faultMatch[1] : 'Unknown error';
+      throw new Error(fault);
+    }
+
+    return { id: idMatch[1].trim() };
+  }
+
+  /**
+   * Poll Metadata API retrieve status. When done, returns { done, success, status, zipFile }.
+   * @param {string} retrieveId
+   * @param {string} serverUrl
+   * @param {object} sessionInfo
+   * @returns {Promise<{done: boolean, success?: boolean, status?: string, zipFile?: string}>}
+   */
+  async checkRetrieveStatus(retrieveId, serverUrl, sessionInfo) {
+    if (!this.apiVersion) {
+      await this.detectAPIVersion(serverUrl, sessionInfo);
+    }
+
+    const version = this.apiVersion;
+    const sessionId = sessionInfo.sessionId || sessionInfo.accessToken || '';
+
+    const body = `<?xml version="1.0" encoding="UTF-8"?>
+<soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:met="http://soap.sforce.com/2006/04/metadata">
+  <soapenv:Header>
+    <met:SessionHeader>
+      <met:sessionId>${this.escapeXml(sessionId)}</met:sessionId>
+    </met:SessionHeader>
+  </soapenv:Header>
+  <soapenv:Body>
+    <met:checkRetrieveStatus>
+      <met:asyncProcessId>${this.escapeXml(retrieveId)}</met:asyncProcessId>
+    </met:checkRetrieveStatus>
+  </soapenv:Body>
+</soapenv:Envelope>`;
+
+    const url = `${serverUrl.replace(/\/$/, '')}/services/Soap/m/${version}`;
+    const headers = authHandler.getAuthHeaders(sessionInfo);
+    const reqHeaders = {
+      ...headers,
+      'Content-Type': 'text/xml; charset=utf-8',
+      'SOAPAction': '""',
+    };
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: reqHeaders,
+      body: body,
+    });
+
+    const text = await response.text();
+    if (!response.ok) {
+      logger.debug('checkRetrieveStatus request failed', { status: response.status });
+      throw new Error(`checkRetrieveStatus failed: ${response.status}`);
+    }
+
+    const doneMatch = text.match(/<(?:\w+:)?done>([^<]+)<\/(?:\w+:)?done>/);
+    const done = doneMatch ? doneMatch[1].trim().toLowerCase() === 'true' : false;
+
+    const successMatch = text.match(/<(?:\w+:)?success>([^<]+)<\/(?:\w+:)?success>/);
+    const success = successMatch ? successMatch[1].trim().toLowerCase() === 'true' : undefined;
+
+    const statusMatch = text.match(/<(?:\w+:)?status>([^<]*)<\/(?:\w+:)?status>/);
+    const status = statusMatch ? statusMatch[1].trim() : undefined;
+
+    let zipFile = null;
+    const zipMatch = text.match(/<(?:\w+:)?zipFile>([^<]*)<\/(?:\w+:)?zipFile>/);
+    if (zipMatch && zipMatch[1]) {
+      zipFile = zipMatch[1].trim();
+    }
+
+    const messageMatch = text.match(/<(?:\w+:)?message>([^<]*)<\/(?:\w+:)?message>/);
+    const message = messageMatch ? messageMatch[1].trim() : undefined;
+
+    if (done && !success && message) {
+      logger.debug('Retrieve failed', { status, message });
+    }
+
+    return { done, success, status, zipFile, message };
+  }
+
+  /**
    * Detect API version from Salesforce org
    */
   async detectAPIVersion(serverUrl, sessionInfo) {
