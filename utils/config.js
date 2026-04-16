@@ -15,6 +15,9 @@ var CONFIG = {
     MAX_RETRIES: 3,
     RETRY_DELAY: 1000, // 1 second base delay
     RATE_LIMIT_RETRY_DELAY: 60000, // 1 minute for rate limits
+    POLL_INTERVAL_MS: 2500, // Metadata API polling interval
+    MAX_POLL_WAIT_MS: 300000, // 5 minutes max wait for retrieve
+    CONCURRENT_DOWNLOADS: 5, // Parallel component downloads in Tooling API fallback
   },
 
   // Changeset detection
@@ -107,6 +110,7 @@ var CONFIG = {
     get OAUTH_REDIRECT_URI() { return chrome.runtime.getURL('popup/oauth.html'); },
     TOKEN_STORAGE_KEY: 'sf_oauth_tokens',
     SESSION_STORAGE_KEY: 'sf_session_info',
+    SESSION_CACHE_TIMEOUT: 5 * 60 * 1000, // 5 minutes
   },
 
   // UI settings
@@ -148,6 +152,20 @@ var CONFIG = {
   },
 };
 
+/**
+ * Shared utility: Escape string for XML
+ */
+function escapeXml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
 // Also assign to self for explicit access
 self.CONFIG = CONFIG;
+self.escapeXml = escapeXml;
 

@@ -28,16 +28,10 @@ class SalesforceAPI {
   }
 
   /**
-   * Escape string for XML (SOAP body)
+   * Escape string for XML (SOAP body) - delegates to shared utility
    */
   escapeXml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
+    return escapeXml(str);
   }
 
   /**
@@ -303,7 +297,13 @@ class SalesforceAPI {
       };
 
       const typeConfig = typeMapping[componentType];
-      
+
+      // Validate component type is known before making API calls
+      if (!typeConfig && !CONFIG.METADATA_TYPE_MAP[componentType]) {
+        logger.debug('Unknown component type, skipping API fetch', { componentType, componentName });
+        return { content: null, metadata: null };
+      }
+
       if (typeConfig && typeConfig.query) {
         const queryUrl = `${serverUrl}/services/data/v${this.apiVersion}/tooling/query/?q=${encodeURIComponent(typeConfig.query)}`;
         const response = await fetch(queryUrl, { headers });

@@ -18,26 +18,28 @@ async function loadSessionInfo() {
     const statusCard = document.getElementById('status-card');
     const orgName = document.getElementById('org-name');
     const statusText = document.getElementById('status-text');
-    const oauthSection = document.getElementById('oauth-section');
     
+    // Remove loading spinner
+    const spinner = document.getElementById('status-spinner');
+    if (spinner) spinner.remove();
+
     if (response && response.authenticated) {
       statusCard.className = 'status-card connected';
       orgName.textContent = response.orgName || 'Salesforce Org';
       statusText.textContent = 'Connected';
-      // Hide OAuth section when logged in
-      oauthSection.classList.add('hidden');
     } else {
       statusCard.className = 'status-card disconnected';
       orgName.textContent = 'Not Connected';
       statusText.textContent = response?.reason || 'Please log in to Salesforce';
-      // Show OAuth section when not logged in
-      oauthSection.classList.remove('hidden');
     }
   } catch (error) {
+    const spinner = document.getElementById('status-spinner');
+    if (spinner) spinner.remove();
+
     const statusCard = document.getElementById('status-card');
     const orgName = document.getElementById('org-name');
     const statusText = document.getElementById('status-text');
-    
+
     statusCard.className = 'status-card disconnected';
     orgName.textContent = 'Error';
     statusText.textContent = 'Could not check connection';
@@ -104,47 +106,6 @@ function setupEventListeners() {
     btn.textContent = 'Download ZIP';
   });
 
-  // Save OAuth
-  document.getElementById('save-oauth').addEventListener('click', async () => {
-    const clientId = document.getElementById('client-id').value.trim();
-    const clientSecret = document.getElementById('client-secret').value.trim();
-    
-    if (!clientId) {
-      showMessage('Client ID is required', 'error');
-      return;
-    }
-    
-    await chrome.storage.local.set({
-      oauth_client_id: clientId,
-      oauth_client_secret: clientSecret,
-    });
-    
-    showMessage('OAuth settings saved', 'success');
-  });
-
-  // Clear OAuth
-  document.getElementById('clear-oauth').addEventListener('click', async () => {
-    await chrome.storage.local.remove(['oauth_client_id', 'oauth_client_secret']);
-    document.getElementById('client-id').value = '';
-    document.getElementById('client-secret').value = '';
-    showMessage('OAuth settings cleared', 'success');
-  });
-
-  // Load saved OAuth settings
-  loadOAuthSettings();
-}
-
-/**
- * Load saved OAuth settings
- */
-async function loadOAuthSettings() {
-  const result = await chrome.storage.local.get(['oauth_client_id', 'oauth_client_secret']);
-  if (result.oauth_client_id) {
-    document.getElementById('client-id').value = result.oauth_client_id;
-  }
-  if (result.oauth_client_secret) {
-    document.getElementById('client-secret').value = result.oauth_client_secret;
-  }
 }
 
 /**

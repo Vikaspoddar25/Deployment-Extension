@@ -7,9 +7,8 @@
 
 class AuthHandler {
   constructor() {
-    this.sessionCache = null;
-    this.sessionCacheTime = null;
-    this.cacheTimeout = 5 * 60 * 1000; // 5 minutes
+    this.sessionCacheByDomain = {}; // keyed by domain for multi-org support
+    this.cacheTimeout = CONFIG.AUTH.SESSION_CACHE_TIMEOUT;
   }
 
   /**
@@ -202,13 +201,12 @@ class AuthHandler {
    */
   async getAuthenticatedSession(url, tabId = null) {
     try {
-      // Check cache first
-      if (this.sessionCache && this.sessionCacheTime) {
-        const cacheAge = Date.now() - this.sessionCacheTime;
-        if (cacheAge < this.cacheTimeout) {
-          logger.debug('Using cached session');
-          return this.sessionCache;
-        }
+      // Check cache first (keyed by domain)
+      const domain = new URL(url).hostname;
+      const cached = this.sessionCacheByDomain[domain];
+      if (cached && (Date.now() - cached.time) < this.cacheTimeout) {
+        logger.debug('Using cached session', { domain });
+        return cached.session;
       }
 
       logger.debug('Getting authenticated session', { url, tabId });
@@ -246,7 +244,7 @@ class AuthHandler {
         };
       }
 
-      // Cache the session
+      // Cache the session (keyed by domain)
       const sessionInfo = {
         authenticated: true,
         method: 'session',
@@ -255,8 +253,7 @@ class AuthHandler {
         apiVersions: validation.apiVersions,
       };
 
-      this.sessionCache = sessionInfo;
-      this.sessionCacheTime = Date.now();
+      this.sessionCacheByDomain[domain] = { session: sessionInfo, time: Date.now() };
 
       logger.info('Session authenticated successfully', { 
         method: 'session',
@@ -373,10 +370,14 @@ class AuthHandler {
   /**
    * Clear session cache
    */
-  clearCache() {
-    this.sessionCache = null;
-    this.sessionCacheTime = null;
-    logger.debug('Session cache cleared');
+  clearCache(domain = null) {
+    if (domain) {
+      delete this.sessionCacheByDomain[domain];
+      logger.debug('Session cache cleared for domain', { domain });
+    } else {
+      this.sessionCacheByDomain = {};
+      logger.debug('All session caches cleared');
+    }
   }
 }
 
