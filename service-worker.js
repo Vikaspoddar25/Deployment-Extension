@@ -36,6 +36,22 @@ function generateFilename(changesetName) {
 }
 
 /**
+ * Show system notification (visible even if user is on another tab)
+ */
+function showNotification(title, message) {
+  try {
+    chrome.notifications.create({
+      type: 'basic',
+      iconUrl: 'icons/icon128.png',
+      title,
+      message,
+    });
+  } catch (e) {
+    logger.debug('Could not show notification', e);
+  }
+}
+
+/**
  * Send message to content script
  */
 async function sendMessageToTab(tabId, message) {
@@ -63,8 +79,8 @@ function extractErrorMessage(error) {
         return parsed.message;
       }
     } catch {
-      // Not JSON, return as-is but clean it up
-      return error.replace(/^\[?\{?"?errorCode"?.*?"message"?:?"?|"?\}?\]?$/gi, '').trim() || error;
+      // Not JSON, return as-is
+      return error;
     }
   }
   
@@ -106,8 +122,8 @@ async function downloadViaMetadataRetrieve(components, changesetName, url, tabId
       return { used: false };
     }
 
-    const pollIntervalMs = 2500;
-    const maxWaitMs = 300000; // 5 minutes
+    const pollIntervalMs = CONFIG.API.POLL_INTERVAL_MS;
+    const maxWaitMs = CONFIG.API.MAX_POLL_WAIT_MS;
     const start = Date.now();
 
     await sendMessageToTab(tabId, {
@@ -174,9 +190,36 @@ async function downloadViaMetadataRetrieve(components, changesetName, url, tabId
 }
 
 /**
- * Fallback: download each component via Tooling API and build ZIP
+ * Fetch a single component with retry logic
  */
-async function downloadViaToolingAPI(components, changesetName, url, tabId) {
+async function fetchComponentWithRetry(component, serverUrl, sessionInfo, maxRetries = CONFIG.API.MAX_RETRIES) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const componentData = await salesforceAPI.getComponentBody(
+        component.type,
+        component.apiName || component.name,
+        serverUrl,
+        sessionInfo
+      );
+      return componentData;
+    } catch (apiError) {
+      lastError = apiError;
+      if (attempt < maxRetries) {
+        const delay = CONFIG.API.RETRY_DELAY * Math.pow(2, attempt);
+        logger.debug('Retrying component fetch', { name: component.name, attempt: attempt + 1, delay });
+        await new Promise(r => setTimeout(r, delay));
+      }
+    }
+  }
+  logger.debug('API fetch failed after retries', { name: component.name, type: component.type, error: lastError?.message });
+  return { content: null, metadata: null };
+}
+
+/**
+ * Fallback: download components via Tooling API with concurrency and cancellation
+ */
+async function downloadViaToolingAPI(components, changesetName, url, tabId, downloadId) {
   zipCreator.reset();
   await zipCreator.createZip();
 
@@ -190,29 +233,32 @@ async function downloadViaToolingAPI(components, changesetName, url, tabId) {
   const serverUrl = sessionInfo?.serverUrl || new URL(url).origin;
   const failed = [];
   let completed = 0;
+  const concurrency = CONFIG.API.CONCURRENT_DOWNLOADS;
 
-  for (const component of components) {
-    try {
+  // Process components in parallel batches
+  for (let i = 0; i < components.length; i += concurrency) {
+    // Check for cancellation
+    const download = activeDownloads.get(downloadId);
+    if (download?.cancelled) {
+      logger.info('Download cancelled by user', { downloadId });
+      zipCreator.reset();
+      await sendMessageToTab(tabId, { action: 'download-cancelled' });
+      return { success: false, cancelled: true };
+    }
+
+    const batch = components.slice(i, i + concurrency);
+    const results = await Promise.allSettled(batch.map(async (component) => {
       let content = null;
       let metadata = null;
       let bundleFiles = null;
       let isBundle = false;
 
       if (sessionInfo?.authenticated) {
-        try {
-          const componentData = await salesforceAPI.getComponentBody(
-            component.type,
-            component.apiName || component.name,
-            serverUrl,
-            sessionInfo
-          );
-          content = componentData.content;
-          metadata = componentData.metadata;
-          bundleFiles = componentData.bundleFiles;
-          isBundle = componentData.isBundle || false;
-        } catch (apiError) {
-          logger.debug('API fetch failed for component', { name: component.name, type: component.type });
-        }
+        const componentData = await fetchComponentWithRetry(component, serverUrl, sessionInfo);
+        content = componentData.content;
+        metadata = componentData.metadata;
+        bundleFiles = componentData.bundleFiles;
+        isBundle = componentData.isBundle || false;
       }
 
       await zipCreator.addComponent({
@@ -224,17 +270,23 @@ async function downloadViaToolingAPI(components, changesetName, url, tabId) {
         isBundle: isBundle,
       });
 
+      return component;
+    }));
+
+    // Track results
+    for (let j = 0; j < results.length; j++) {
       completed++;
-      await sendMessageToTab(tabId, {
-        action: 'download-progress',
-        completed,
-        total: components.length,
-        current: component.name,
-      });
-    } catch (error) {
-      failed.push({ component, error: extractErrorMessage(error) });
-      completed++;
+      if (results[j].status === 'rejected') {
+        failed.push({ component: batch[j], error: extractErrorMessage(results[j].reason) });
+      }
     }
+
+    await sendMessageToTab(tabId, {
+      action: 'download-progress',
+      completed,
+      total: components.length,
+      current: batch[batch.length - 1]?.name || '',
+    });
   }
 
   const zipBlob = await zipCreator.generateBlob();
@@ -284,16 +336,21 @@ async function handleDownloadChangeset(message, sender) {
     const metadataResult = await downloadViaMetadataRetrieve(components, changesetName, url, tabId);
     if (metadataResult.used) {
       activeDownloads.delete(downloadId);
+      showNotification('Download Complete', `${changesetName || 'Changeset'} downloaded successfully (${components.length} components).`);
       return { success: true, method: 'metadata-api' };
     }
 
-    const fallbackResult = await downloadViaToolingAPI(components, changesetName, url, tabId);
+    const fallbackResult = await downloadViaToolingAPI(components, changesetName, url, tabId, downloadId);
     activeDownloads.delete(downloadId);
+    if (fallbackResult.success) {
+      showNotification('Download Complete', `${changesetName || 'Changeset'} downloaded successfully.`);
+    }
     return { success: true, method: 'tooling-api', filename: fallbackResult.filename };
   } catch (error) {
     const errorMsg = extractErrorMessage(error);
     logger.error('Download failed', error);
 
+    showNotification('Download Failed', errorMsg);
     await sendMessageToTab(tabId, {
       action: 'download-error',
       error: errorMsg,
@@ -366,6 +423,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   
+  if (message.action === 'cancel-download') {
+    // Mark active downloads for this tab as cancelled
+    for (const [id, download] of activeDownloads.entries()) {
+      if (download.tabId === sender.tab?.id) {
+        download.cancelled = true;
+        logger.info('Download cancellation requested', { downloadId: id });
+      }
+    }
+    sendResponse({ success: true });
+    return true;
+  }
+
   if (message.action === 'get-changeset-from-tab') {
     // Forward to content script
     chrome.tabs.query({ active: true, currentWindow: true }, async (tabs) => {

@@ -3,7 +3,7 @@
  * Supports both inbound and outbound changesets in Classic and Lightning
  */
 
-const CONFIG = {
+const CONTENT_CONFIG = {
   CHANGESET: {
     // URL patterns for both Classic and Lightning
     OUTBOUND_PATTERN: /outboundChangeSetDetailPage|OutboundChangeSet/i,
@@ -21,6 +21,8 @@ const CONFIG = {
   'use strict';
 
   let downloadButton = null;
+  let cancelButton = null;
+  let progressBar = null;
   let isDownloading = false;
   let changesetId = null;
   let changesetName = null;
@@ -34,13 +36,13 @@ const CONFIG = {
     const decodedUrl = decodeURIComponent(url);
     
     // Check for outbound changeset
-    if (CONFIG.CHANGESET.OUTBOUND_PATTERN.test(url) || CONFIG.CHANGESET.OUTBOUND_PATTERN.test(decodedUrl)) {
+    if (CONTENT_CONFIG.CHANGESET.OUTBOUND_PATTERN.test(url) || CONTENT_CONFIG.CHANGESET.OUTBOUND_PATTERN.test(decodedUrl)) {
       changesetType = 'outbound';
       return true;
     }
     
     // Check for inbound changeset
-    if (CONFIG.CHANGESET.INBOUND_PATTERN.test(url) || CONFIG.CHANGESET.INBOUND_PATTERN.test(decodedUrl)) {
+    if (CONTENT_CONFIG.CHANGESET.INBOUND_PATTERN.test(url) || CONTENT_CONFIG.CHANGESET.INBOUND_PATTERN.test(decodedUrl)) {
       changesetType = 'inbound';
       return true;
     }
@@ -211,19 +213,56 @@ const CONFIG = {
   function createDownloadButton() {
     const button = document.createElement('input');
     button.type = 'button';
-    button.id = CONFIG.UI.BUTTON_ID;
+    button.id = CONTENT_CONTENT_CONFIG.UI.BUTTON_ID;
     button.value = 'Download ZIP';
     button.className = 'btn sf-changeset-download-btn';
-    button.style.cssText = 'margin-left: 4px; background: linear-gradient(to bottom, #0070d2 0%, #005fb2 100%); color: white; border: 1px solid #005fb2; border-radius: 3px; padding: 4px 12px; cursor: pointer; font-weight: bold;';
-    
+
     button.addEventListener('click', handleDownloadClick);
-    button.addEventListener('mouseover', () => {
-      button.style.background = 'linear-gradient(to bottom, #005fb2 0%, #004990 100%)';
+
+    return button;
+  }
+
+  /**
+   * Show/update/hide the progress bar during downloads
+   */
+  function updateProgressBar(completed, total) {
+    if (!progressBar) {
+      progressBar = document.createElement('div');
+      progressBar.className = 'sf-changeset-progress';
+      progressBar.innerHTML = '<div class="progress-bar"></div>';
+      // Insert after the download button's parent row
+      if (downloadButton && downloadButton.parentNode) {
+        downloadButton.parentNode.parentNode?.insertBefore(progressBar, downloadButton.parentNode.nextSibling);
+      }
+    }
+    const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+    const bar = progressBar.querySelector('.progress-bar');
+    if (bar) bar.style.width = `${pct}%`;
+    progressBar.style.display = '';
+  }
+
+  function hideProgressBar() {
+    if (progressBar) {
+      progressBar.style.display = 'none';
+      const bar = progressBar.querySelector('.progress-bar');
+      if (bar) bar.style.width = '0%';
+    }
+  }
+
+  /**
+   * Create cancel button (shown during downloads)
+   */
+  function createCancelButton() {
+    const button = document.createElement('input');
+    button.type = 'button';
+    button.id = 'sf-changeset-cancel-btn';
+    button.value = 'Cancel';
+    button.className = 'btn';
+    button.style.cssText = 'margin-left: 4px; display: none;';
+    button.addEventListener('click', () => {
+      chrome.runtime.sendMessage({ action: 'cancel-download' });
+      button.style.display = 'none';
     });
-    button.addEventListener('mouseout', () => {
-      button.style.background = 'linear-gradient(to bottom, #0070d2 0%, #005fb2 100%)';
-    });
-    
     return button;
   }
 
@@ -237,20 +276,20 @@ const CONFIG = {
       case 'normal':
         downloadButton.disabled = false;
         downloadButton.value = text || 'Download ZIP';
-        downloadButton.style.opacity = '1';
-        downloadButton.style.cursor = 'pointer';
+        downloadButton.classList.remove('loading');
+        if (cancelButton) cancelButton.style.display = 'none';
         break;
       case 'loading':
         downloadButton.disabled = true;
         downloadButton.value = text || 'Downloading...';
-        downloadButton.style.opacity = '0.7';
-        downloadButton.style.cursor = 'wait';
+        downloadButton.classList.add('loading');
+        if (cancelButton) cancelButton.style.display = '';
         break;
       case 'disabled':
         downloadButton.disabled = true;
         downloadButton.value = text || 'Download ZIP';
-        downloadButton.style.opacity = '0.5';
-        downloadButton.style.cursor = 'not-allowed';
+        downloadButton.classList.remove('loading');
+        if (cancelButton) cancelButton.style.display = 'none';
         break;
     }
   }
@@ -260,48 +299,22 @@ const CONFIG = {
    */
   function showToast(message, type = 'info') {
     // Remove existing toast
-    const existingToast = document.getElementById(CONFIG.UI.TOAST_ID);
+    const existingToast = document.getElementById(CONTENT_CONFIG.UI.TOAST_ID);
     if (existingToast) {
       existingToast.remove();
     }
-    
+
     const toast = document.createElement('div');
-    toast.id = CONFIG.UI.TOAST_ID;
-    toast.style.cssText = `
-      position: fixed;
-      bottom: 20px;
-      right: 20px;
-      padding: 12px 20px;
-      border-radius: 4px;
-      color: white;
-      font-family: Arial, sans-serif;
-      font-size: 14px;
-      z-index: 10000;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.2);
-      transition: opacity 0.3s;
-      max-width: 400px;
-    `;
-    
-    switch (type) {
-      case 'success':
-        toast.style.background = '#04844b';
-        break;
-      case 'error':
-        toast.style.background = '#c23934';
-        break;
-      case 'warning':
-        toast.style.background = '#ffb75d';
-        toast.style.color = '#080707';
-        break;
-      default:
-        toast.style.background = '#0070d2';
-    }
-    
+    toast.id = CONTENT_CONFIG.UI.TOAST_ID;
+    toast.className = `sf-changeset-toast ${type}`;
     toast.textContent = message;
     document.body.appendChild(toast);
 
+    // Trigger show animation on next frame
+    requestAnimationFrame(() => toast.classList.add('show'));
+
     setTimeout(() => {
-      toast.style.opacity = '0';
+      toast.classList.remove('show');
       setTimeout(() => toast.remove(), 300);
     }, 4000);
   }
@@ -311,34 +324,24 @@ const CONFIG = {
    */
   function showConfirmationDialog(callback) {
     const components = extractComponentsFromPage();
-    
+
     const dialog = document.createElement('div');
-    dialog.id = CONFIG.UI.CONFIRM_DIALOG_ID;
-    dialog.style.cssText = `
-      position: fixed;
-      top: 0;
-      left: 0;
-      right: 0;
-      bottom: 0;
-      background: rgba(0,0,0,0.5);
-      z-index: 10000;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    `;
-    
+    dialog.id = CONTENT_CONFIG.UI.CONFIRM_DIALOG_ID;
+    dialog.className = 'sf-changeset-confirm-dialog';
+
     dialog.innerHTML = `
-      <div style="background: white; padding: 20px; border-radius: 4px; max-width: 450px; box-shadow: 0 2px 10px rgba(0,0,0,0.3);">
-        <h2 style="margin: 0 0 15px 0; font-size: 18px; color: #080707;">Download Changeset</h2>
-        <p style="margin: 0 0 15px 0; color: #444;">Download all components from this changeset as a ZIP file?</p>
-        <div style="background: #f3f3f3; padding: 10px; border-radius: 4px; margin-bottom: 15px;">
-          <p style="margin: 5px 0;"><strong>Name:</strong> ${changesetName || 'Unknown'}</p>
-          <p style="margin: 5px 0;"><strong>Type:</strong> ${changesetType === 'inbound' ? 'Inbound' : 'Outbound'} Change Set</p>
-          <p style="margin: 5px 0;"><strong>Components:</strong> ${components.length} items</p>
+      <div class="dialog-overlay"></div>
+      <div class="dialog-content">
+        <h2>Download Changeset</h2>
+        <p>Download all components from this changeset as a ZIP file?</p>
+        <div class="dialog-info">
+          <p><strong>Name:</strong> ${changesetName || 'Unknown'}</p>
+          <p><strong>Type:</strong> ${changesetType === 'inbound' ? 'Inbound' : 'Outbound'} Change Set</p>
+          <p><strong>Components:</strong> ${components.length} items</p>
         </div>
-        <div style="text-align: right;">
-          <button class="cancel-btn" style="padding: 8px 16px; margin-right: 10px; cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 3px;">Cancel</button>
-          <button class="confirm-btn" style="padding: 8px 16px; cursor: pointer; background: #0070d2; color: white; border: none; border-radius: 3px;">Download</button>
+        <div class="dialog-actions">
+          <button class="cancel-btn">Cancel</button>
+          <button class="confirm-btn">Download</button>
         </div>
       </div>
     `;
@@ -355,11 +358,9 @@ const CONFIG = {
       callback(false);
     });
 
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) {
-        dialog.remove();
-        callback(false);
-      }
+    dialog.querySelector('.dialog-overlay').addEventListener('click', () => {
+      dialog.remove();
+      callback(false);
     });
   }
 
@@ -421,14 +422,22 @@ const CONFIG = {
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message.action === 'download-progress') {
       updateButtonState('loading', `${message.completed}/${message.total}`);
+      updateProgressBar(message.completed, message.total);
     } else if (message.action === 'download-complete') {
       isDownloading = false;
       updateButtonState('normal');
+      hideProgressBar();
       showToast('Download completed!', 'success');
     } else if (message.action === 'download-error') {
       isDownloading = false;
       updateButtonState('normal');
+      hideProgressBar();
       showToast(message.error || 'Download failed', 'error');
+    } else if (message.action === 'download-cancelled') {
+      isDownloading = false;
+      updateButtonState('normal');
+      hideProgressBar();
+      showToast('Download cancelled', 'warning');
     } else if (message.action === 'get-changeset-info') {
       // Respond with current changeset info for popup
       sendResponse({
@@ -471,17 +480,24 @@ const CONFIG = {
       });
     }
 
-    // Watch for DOM changes
+    // Watch for DOM changes (debounced, persistent for SPA navigation)
+    let observerDebounceTimer = null;
     const observer = new MutationObserver(() => {
-      if (!downloadButton || !document.contains(downloadButton)) {
-        tryInject();
-      }
+      if (observerDebounceTimer) clearTimeout(observerDebounceTimer);
+      observerDebounceTimer = setTimeout(() => {
+        if (!downloadButton || !document.contains(downloadButton)) {
+          tryInject();
+        }
+      }, 200);
     });
 
     if (document.body) {
       observer.observe(document.body, { childList: true, subtree: true });
-      setTimeout(() => observer.disconnect(), 10000);
     }
+
+    // Re-detect on SPA navigation events (Lightning uses pushState)
+    window.addEventListener('popstate', () => setTimeout(tryInject, 500));
+    window.addEventListener('hashchange', () => setTimeout(tryInject, 500));
   }
 
   /**
@@ -495,19 +511,22 @@ const CONFIG = {
     if (!cloneContainer) return;
 
     // Check if already injected
-    if (document.getElementById(CONFIG.UI.BUTTON_ID)) {
-      downloadButton = document.getElementById(CONFIG.UI.BUTTON_ID);
+    if (document.getElementById(CONTENT_CONFIG.UI.BUTTON_ID)) {
+      downloadButton = document.getElementById(CONTENT_CONFIG.UI.BUTTON_ID);
       return;
     }
 
     downloadButton = createDownloadButton();
-    
+    cancelButton = createCancelButton();
+
     // Find the Clone button and insert after it
     const cloneBtn = cloneContainer.querySelector('input[value="Clone"], button');
     if (cloneBtn) {
       cloneBtn.parentNode.insertBefore(downloadButton, cloneBtn.nextSibling);
+      downloadButton.parentNode.insertBefore(cancelButton, downloadButton.nextSibling);
     } else {
       cloneContainer.appendChild(downloadButton);
+      cloneContainer.appendChild(cancelButton);
     }
   }
 

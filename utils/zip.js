@@ -168,8 +168,8 @@ class ZipCreator {
    * Generate metadata XML for LWC/Aura bundle
    */
   generateBundleMetadataXML(component) {
-    const { type, name, apiVersion = '58.0' } = component.metadata || {};
-    const version = apiVersion || '58.0';
+    const { type, name, apiVersion = CONFIG.API.DEFAULT_VERSION } = component.metadata || {};
+    const version = apiVersion || CONFIG.API.DEFAULT_VERSION;
     
     if (component.type === 'Lightning Web Component' || component.type === 'LightningComponentBundle') {
       return `<?xml version="1.0" encoding="UTF-8"?>
@@ -190,7 +190,7 @@ class ZipCreator {
    * Generate metadata XML for component
    */
   generateMetadataXML(component) {
-    const { type, name, apiVersion = '58.0' } = component;
+    const { type, name, apiVersion = CONFIG.API.DEFAULT_VERSION } = component;
     
     // Basic metadata XML structure
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -255,23 +255,17 @@ class ZipCreator {
       xml += `    </types>\n`;
     });
 
-    xml += `    <version>58.0</version>
+    xml += `    <version>${CONFIG.API.DEFAULT_VERSION}</version>
 </Package>`;
 
     return xml;
   }
 
   /**
-   * Escape XML special characters
+   * Escape XML special characters - delegates to shared utility
    */
   escapeXML(str) {
-    if (!str) return '';
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&apos;');
+    return escapeXml(str);
   }
 
   /**
